@@ -202,3 +202,14 @@ OWASP Top 10 for LLM Applications, CWE and MITRE ATT&CK.
 ![Findings](docs/findings.png)
 
 A sample PDF report from the built-in lab is in [docs/sample-report.pdf](docs/sample-report.pdf).
+
+## Quick start (Windows)
+
+Install Docker Desktop and Git, then run:
+
+    git clone https://github.com/Arjun37arju/api-gapwolf.git
+    cd api-gapwolf
+    .\run.ps1
+
+The dashboard opens at http://localhost:5173 with a local practice lab (VAmPI) ready to scan. Stop everything with `.\stop.ps1`.
+
