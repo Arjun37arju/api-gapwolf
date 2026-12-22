@@ -14,6 +14,8 @@ from app.core.safety_gate import (
     default_resolver,
     send_request,
 )
+from app.scanner.scoring import scan_risk
+from app.scanner.taxonomy import tags_for
 from app.schemas.findings import CheckResult, Outcome, ScanState
 from app.services.auth_providers import AuthError
 
@@ -93,6 +95,7 @@ class Scan:
             "error": self.error,
             "results": [r.to_dict() for r in self.results],
             "findings": [f.to_dict() for f in self.findings],
+            "risk": scan_risk([f.to_dict() for f in self.findings]),
         }
 
 
@@ -201,6 +204,9 @@ class ScanManager:
         if outcome == Outcome.FINDING and not findings:
             outcome, message = Outcome.ERROR, "check reported a finding without details"
         for finding in findings:
+            finding.check_id = finding.check_id or check.id
+            if not finding.tags:
+                finding.tags = tags_for(check.id)
             scan.add_finding(finding)
         scan.results.append(CheckResult(
             check_id=check.id, name=check.name, outcome=outcome, message=message,

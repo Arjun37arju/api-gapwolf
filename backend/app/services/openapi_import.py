@@ -3,6 +3,7 @@ import json
 import yaml
 
 from app.core.settings import settings
+from app.services.schema_builder import build_example, resolve_ref
 
 
 class OpenAPIError(ValueError):
@@ -12,6 +13,8 @@ class OpenAPIError(ValueError):
 ALLOWED_EXTENSIONS = (".json", ".yaml", ".yml")
 HTTP_METHODS = ("get", "post", "put", "patch", "delete", "head", "options")
 MAX_ENDPOINTS = 1000
+MAX_BODY_JSON_CHARS = 4000   # a built body bigger than this is left out
+MAX_QUERY_PARAMS = 10
 
 
 def _check_and_decode(filename, content):
@@ -45,6 +48,56 @@ def _parse_yaml(text):
         raise OpenAPIError("File is not valid or safe YAML")
 
 
+def _parameters(item, op, doc):
+    """Path-level and operation-level parameters, local $refs resolved."""
+    out = []
+    for source in (item.get("parameters"), op.get("parameters")):
+        for p in source if isinstance(source, list) else []:
+            if isinstance(p, dict) and "$ref" in p:
+                p = resolve_ref(p["$ref"], doc)
+            if isinstance(p, dict):
+                out.append(p)
+    return out
+
+
+def _query_params(item, op, doc):
+    names = []
+    for p in _parameters(item, op, doc):
+        name = p.get("name")
+        if p.get("in") == "query" and isinstance(name, str) and name not in names:
+            names.append(name[:60])
+    return names[:MAX_QUERY_PARAMS]
+
+
+def _example_body(op, item, doc):
+    """A valid JSON body built from the request schema (OpenAPI 3 or Swagger 2).
+    Returns None when there is no JSON body or it cannot be built safely."""
+    try:
+        schema = None
+        request_body = op.get("requestBody")
+        if isinstance(request_body, dict) and "$ref" in request_body:
+            request_body = resolve_ref(request_body["$ref"], doc)
+        if isinstance(request_body, dict):
+            content = request_body.get("content")
+            for media, detail in (content.items() if isinstance(content, dict) else []):
+                if "json" in str(media).lower() and isinstance(detail, dict):
+                    schema = detail.get("schema")
+                    break
+        else:
+            for p in _parameters(item, op, doc):
+                if p.get("in") == "body":
+                    schema = p.get("schema")
+                    break
+        body = build_example(schema, doc) if schema is not None else None
+        if not isinstance(body, dict) or not body:
+            return None
+        if len(json.dumps(body)) > MAX_BODY_JSON_CHARS:
+            return None
+        return body
+    except (TypeError, ValueError, RecursionError):
+        return None
+
+
 def parse_openapi(filename, content):
     name, text = _check_and_decode(filename, content)
     doc = _parse_json(text) if name.endswith(".json") else _parse_yaml(text)
@@ -64,11 +117,21 @@ def parse_openapi(filename, content):
         for method in HTTP_METHODS:
             op = item.get(method)
             if isinstance(op, dict):
-                endpoints.append({
+                entry = {
                     "method": method.upper(),
                     "path": path[:300],
                     "summary": str(op.get("summary", ""))[:200],
-                })
+                }
+                # Schema-aware extras. Only added when there is something to add,
+                # so a plain endpoint keeps its old three keys.
+                params = _query_params(item, op, doc)
+                if params:
+                    entry["params"] = params
+                if method in ("post", "put", "patch"):
+                    body = _example_body(op, item, doc)
+                    if body:
+                        entry["json"] = body
+                endpoints.append(entry)
                 if len(endpoints) > MAX_ENDPOINTS:
                     raise OpenAPIError("Too many endpoints")
     if not endpoints:

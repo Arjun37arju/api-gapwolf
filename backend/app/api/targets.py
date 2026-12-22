@@ -4,6 +4,7 @@ from pydantic import BaseModel
 from app.core.audit import audit
 from app.core.settings import settings
 from app.core.url_validation import TargetError, clean_target_url
+from app.services.collection_import import parse_any
 from app.services.openapi_import import OpenAPIError, parse_openapi
 
 router = APIRouter(prefix="/targets", tags=["targets"])
@@ -41,6 +42,24 @@ async def import_openapi(file: UploadFile = File(...)):
         raise HTTPException(status_code=400, detail=str(e))
     audit(
         "openapi_imported",
+        endpoint_count=result["endpoint_count"],
+        size_bytes=len(content),
+    )
+    return {**result, "requests_sent": 0}
+
+
+@router.post("/import")
+async def import_api_description(file: UploadFile = File(...)):
+    """OpenAPI (json/yaml), Postman collection or HAR file. Sends no requests."""
+    content = await file.read(settings.max_upload_bytes + 1)
+    try:
+        result = parse_any(file.filename, content)
+    except OpenAPIError as e:
+        audit("import_rejected", reason=str(e))
+        raise HTTPException(status_code=400, detail=str(e))
+    audit(
+        "api_description_imported",
+        source=result.get("source", "openapi"),
         endpoint_count=result["endpoint_count"],
         size_bytes=len(content),
     )

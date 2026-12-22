@@ -1,0 +1,15 @@
+# API-Gapwolf with the VAmPI lab. Everything is published on 127.0.0.1 only.
+# Stop other copies on ports 5000, 8000 and 5173 first.  Run: docker compose up --build
+services:
+  vampi:
+    image: erev0s/vampi
+    ports: ["127.0.0.1:5000:5000", "127.0.0.1:8000:8000"]
+  backend:
+    build: ./backend
+    network_mode: "service:vampi"   # so http://127.0.0.1:5000 is the lab
+    environment:
+      ALLOW_LAB_EXCEPTION: "true"
+    depends_on: [vampi]
+  frontend:
+    build: ./frontend
+    ports: ["127.0.0.1:5173:5173"]

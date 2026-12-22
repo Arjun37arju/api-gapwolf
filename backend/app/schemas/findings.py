@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from enum import Enum
 
 from app.core.masking import mask_headers
+from app.scanner.scoring import finding_score
 
 
 class ScanState(str, Enum):
@@ -56,6 +57,8 @@ class Finding:
     status: FindingStatus = FindingStatus.SUSPECTED
     evidence: dict = field(default_factory=dict)
     id: str = ""
+    check_id: str = ""        # set by the scan manager
+    tags: dict = field(default_factory=dict)   # static OWASP / CWE / ATT&CK tags
 
     def to_dict(self):
         return {
@@ -69,6 +72,10 @@ class Finding:
             "evidence": self.evidence,
             "impact": self.impact,
             "fix": self.fix,
+            "check_id": self.check_id,
+            "tags": self.tags,
+            "score": finding_score(self.severity.value, self.confidence.value,
+                                   self.status.value),
         }
 
 
@@ -93,8 +100,12 @@ class CheckResult:
 
 
 SECRET_JSON = re.compile(
-    r'("(?:password|password_hash|passwd|token|access_token|refresh_token|'
-    r'secret|client_secret|api_key|apikey)"\s*:\s*)"[^"]*"',
+    r'("[^"]*?(?:password|passwd|token|secret|api_?key|auth(?!or)|credential|private_?key|session)[^"]*"\s*:\s*)"[^"]*"',
+    re.IGNORECASE,
+)
+JWT_VALUE = re.compile(r"eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*")
+SECRET_ASSIGN = re.compile(
+    r"""(\b\w*(?:secret|token|password|api_?key)\w*\s*[=:]\s*)(["'])[^"']{6,}\2""",
     re.IGNORECASE,
 )
 AUTH_VALUE = re.compile(r"\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+", re.IGNORECASE)
@@ -103,6 +114,8 @@ MAX_BODY_CHARS = 500
 
 def redact_text(text):
     text = SECRET_JSON.sub(r'\1"****"', text)
+    text = SECRET_ASSIGN.sub(r"\1\2****\2", text)
+    text = JWT_VALUE.sub("[JWT]", text)
     return AUTH_VALUE.sub(r"\1 ****", text)
 
 
