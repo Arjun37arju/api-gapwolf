@@ -135,6 +135,29 @@ Tokens come from `GAPWOLF_TOKEN_A`, `GAPWOLF_TOKEN_B` and `GAPWOLF_TOKEN_ADMIN`.
 Exit codes: 0 clean, 1 finding at or above the limit, 2 error or unfinished scan.
 Set `LAB_PORT` to test a lab on another local port.
 
+## AI features
+
+AI is used in two separate ways. Neither one detects weaknesses.
+
+**1. Optional local AI notes (`--explain`).** After a command line scan, a local model can write a
+short plain-language explanation of each finding.
+
+```powershell
+$env:GAPWOLF_AI = "true"
+python -m app.cli http://127.0.0.1:5000 --i-have-permission --explain
+```
+
+- Off by default. It needs [Ollama](https://ollama.com) running on your own computer.
+- Nothing leaves your machine. There is no cloud service.
+- The model only sees each finding's title, severity, impact and fix. It never sees evidence,
+  tokens or response bodies.
+- Detection, scores and OWASP / CWE / ATT&CK tags are fixed rules, never written by AI.
+
+**2. Checks for AI-backed APIs.** If your API sits in front of a language model, three lab-only
+checks look for prompt injection, system prompt leakage and unsafe output. They run on endpoints
+marked with an `llm_field` and always need a person to review the result. They are skipped when
+no such endpoint exists, as with VAmPI.
+
 ## Benchmark: VAmPI
 
 Tested against the VAmPI practice lab running in Docker, using its published OpenAPI file and
