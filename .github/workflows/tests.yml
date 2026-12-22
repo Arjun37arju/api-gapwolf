@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 jobs:
-  backend:
+    backend:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -18,8 +18,10 @@ jobs:
       - run: pip install -r backend/requirements.txt
       - run: python -m pytest -q
         working-directory: backend
-      - run: pip install pip-audit && pip-audit -r backend/requirements.txt
+      # pillow CVE-2026-137940 (ImageMath divide on crafted TIFF): no fixed release yet; we never use ImageMath or open images
+      - run: pip install pip-audit && pip-audit -r backend/requirements.txt --ignore-vuln CVE-2026-137940
 
+  frontend:
   frontend:
     runs-on: ubuntu-latest
     steps:
