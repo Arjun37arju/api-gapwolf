@@ -1,0 +1,28 @@
+[
+ {
+  "method": "POST",
+  "path": "/users/v1/register",
+  "json": {
+   "username": "gw_{rand}",
+   "password": "gw_bench_pw",
+   "email": "gw@example.test"
+  },
+  "verify_path": "/users/v1/_debug"
+ },
+ {
+  "method": "GET",
+  "path": "/users/v1"
+ },
+ {
+  "method": "GET",
+  "path": "/users/v1/_debug"
+ },
+ {
+  "method": "GET",
+  "path": "/users/v1/name1"
+ },
+ {
+  "method": "GET",
+  "path": "/books/v1"
+ }
+]

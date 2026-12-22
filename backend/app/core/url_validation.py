@@ -21,7 +21,10 @@ def clean_target_url(raw: str) -> dict:
     if any(ord(c) <= 32 or ord(c) == 127 for c in raw):
         raise TargetError("URL contains spaces or control characters")
 
-    parts = urlsplit(raw)
+    try:
+        parts = urlsplit(raw)
+    except ValueError:
+        raise TargetError("URL is not valid")
     scheme = parts.scheme.lower()
     if scheme not in DEFAULT_PORTS:
         raise TargetError("Only http and https are allowed")

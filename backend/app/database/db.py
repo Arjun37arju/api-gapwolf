@@ -10,7 +10,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from app.core.settings import settings
+from app.database.migrations import fingerprint, migrate
+from app.scanner.scoring import finding_score, scan_risk
 from app.schemas.findings import redact_text
+
+ALLOWED_STATUS = ("confirmed", "suspected", "manual review", "false positive", "fixed")
+EXTRA_LIMIT = 8000
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS scans (
@@ -81,7 +86,13 @@ def connect(path=None):
     conn = sqlite3.connect(str(p))
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
-    conn.executescript(SCHEMA)
+    try:
+        conn.executescript(SCHEMA)
+        migrate(conn, p)
+        conn.commit()
+    except Exception:
+        conn.close()
+        raise
     try:
         yield conn
         conn.commit()
@@ -107,6 +118,47 @@ def _now():
     return datetime.now(timezone.utc).isoformat()
 
 
+def _loads(text, default):
+    try:
+        value = json.loads(text or "")
+    except (TypeError, ValueError):
+        return default
+    return value if isinstance(value, type(default)) else default
+
+
+def _mask_obj(value, depth=0):
+    """Mask secrets inside every text value BEFORE it is turned into JSON.
+    (After json.dumps a secret inside a text value is escaped and no longer matches.)"""
+    if depth > 8:
+        return "..."
+    if isinstance(value, dict):
+        return {str(k)[:100]: _mask_obj(v, depth + 1) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_mask_obj(v, depth + 1) for v in value]
+    if isinstance(value, str):
+        return redact_text(value)
+    return value
+
+
+def _json_limited(obj, limit):
+    """JSON text that is ALWAYS valid and at most `limit` characters.
+    The old code cut the text in the middle, which made it unreadable later.
+    Secrets are masked; if it is still too long the biggest values are dropped."""
+    obj = _mask_obj(obj)
+    text = redact_text(json.dumps(obj))
+    if len(text) <= limit:
+        return text
+    if isinstance(obj, dict):
+        kept = dict(obj)
+        for key in sorted(obj, key=lambda k: len(json.dumps(obj[k])), reverse=True):
+            kept.pop(key)
+            kept["_truncated"] = True
+            text = redact_text(json.dumps(kept))
+            if len(text) <= limit:
+                return text
+    return '{"_truncated": true}'
+
+
 def save_scan(scan, path=None):
     """Save a finished scan with its check results, findings and evidence.
     Saving the same scan again replaces the old copy."""
@@ -128,13 +180,23 @@ def save_scan(scan, path=None):
                  _clean(r.get("message"), 500), int(r.get("duration_ms", 0)),
                  int(r.get("finding_count", 0))))
         for f in data.get("findings", []):
+            fp = fingerprint(data.get("scope", ""), f.get("check_id", ""),
+                             f["endpoint"], f["category"], f["title"])
+            status, note = f["status"], ""
+            known = conn.execute("SELECT reason FROM suppressions WHERE fingerprint = ?",
+                                 (fp,)).fetchone()
+            if known is not None:        # a person already called this a false positive
+                status, note = "false positive", "kept from an earlier scan: " + known[0]
             cur = conn.execute(
                 "INSERT INTO findings (scan_id, code, title, category, endpoint, "
-                "severity, confidence, status, impact, fix) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "severity, confidence, status, impact, fix, check_id, tags, "
+                "fingerprint, triage_note, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (data["id"], f["id"], _clean(f["title"], 300), f["category"],
                  _clean(f["endpoint"], 300), f["severity"], f["confidence"],
-                 f["status"], _clean(f.get("impact"), 1000), _clean(f.get("fix"), 1000)))
+                 status, _clean(f.get("impact"), 1000), _clean(f.get("fix"), 1000),
+                 _clean(f.get("check_id"), 60), _json_limited(f.get("tags") or {}, 1000),
+                 fp, _clean(note, 300), _now() if note else ""))
             ev = f.get("evidence") or {}
             req, resp = ev.get("request") or {}, ev.get("response") or {}
             extra = {k: v for k, v in ev.items()
@@ -145,9 +207,9 @@ def save_scan(scan, path=None):
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (cur.lastrowid, _clean(req.get("method"), 10),
                  _clean(req.get("url"), 300),
-                 _clean(json.dumps(req.get("headers") or {}), 2000),
+                 _json_limited(req.get("headers") or {}, 2000),
                  int(resp.get("status", 0)), _clean(resp.get("body"), 500),
-                 ev.get("observed_at", ""), _clean(json.dumps(extra), 2000)))
+                 ev.get("observed_at", ""), _json_limited(extra, EXTRA_LIMIT)))
     return data["id"]
 
 
@@ -156,12 +218,12 @@ def list_scans(limit=50, path=None):
     limit = max(1, min(int(limit), 500))
     sql = """
         SELECT s.id, s.state, s.scope, s.requests_made, s.created_at, s.finished_at,
-          (SELECT COUNT(*) FROM findings f WHERE f.scan_id = s.id) AS finding_count,
-          (SELECT COUNT(*) FROM findings f WHERE f.scan_id = s.id AND f.severity = 'Critical') AS critical,
-          (SELECT COUNT(*) FROM findings f WHERE f.scan_id = s.id AND f.severity = 'High') AS high,
-          (SELECT COUNT(*) FROM findings f WHERE f.scan_id = s.id AND f.severity = 'Medium') AS medium,
-          (SELECT COUNT(*) FROM findings f WHERE f.scan_id = s.id AND f.severity = 'Low') AS low,
-          (SELECT COUNT(*) FROM findings f WHERE f.scan_id = s.id AND f.severity = 'Info') AS info
+          (SELECT COUNT(*) FROM findings f WHERE f.scan_id = s.id AND f.status != 'false positive') AS finding_count,
+          (SELECT COUNT(*) FROM findings f WHERE f.scan_id = s.id AND f.severity = 'Critical' AND f.status != 'false positive') AS critical,
+          (SELECT COUNT(*) FROM findings f WHERE f.scan_id = s.id AND f.severity = 'High' AND f.status != 'false positive') AS high,
+          (SELECT COUNT(*) FROM findings f WHERE f.scan_id = s.id AND f.severity = 'Medium' AND f.status != 'false positive') AS medium,
+          (SELECT COUNT(*) FROM findings f WHERE f.scan_id = s.id AND f.severity = 'Low' AND f.status != 'false positive') AS low,
+          (SELECT COUNT(*) FROM findings f WHERE f.scan_id = s.id AND f.severity = 'Info' AND f.status != 'false positive') AS info
         FROM scans s
         ORDER BY s.created_at DESC, s.rowid DESC
         LIMIT ?
@@ -188,16 +250,20 @@ def get_scan(scan_id, path=None):
             if e is not None:
                 evidence = {
                     "request": {"method": e["method"], "url": e["url"],
-                                "headers": json.loads(e["request_headers"] or "{}")},
+                                "headers": _loads(e["request_headers"], {})},
                     "response": {"status": e["status_code"], "body": e["response_body"]},
                     "observed_at": e["observed_at"],
                 }
-                evidence.update(json.loads(e["extra"] or "{}"))
+                evidence.update(_loads(e["extra"], {}))
             findings.append({
                 "id": f["code"], "title": f["title"], "category": f["category"],
                 "endpoint": f["endpoint"], "severity": f["severity"],
                 "confidence": f["confidence"], "status": f["status"],
                 "evidence": evidence, "impact": f["impact"], "fix": f["fix"],
+                "check_id": f["check_id"], "tags": _loads(f["tags"], {}),
+                "score": finding_score(f["severity"], f["confidence"], f["status"]),
+                "fingerprint": f["fingerprint"], "triage_note": f["triage_note"],
+                "updated_at": f["updated_at"],
             })
         reports = [dict(r) for r in conn.execute(
             "SELECT file_name, created_at FROM reports WHERE scan_id = ? ORDER BY id",
@@ -207,7 +273,7 @@ def get_scan(scan_id, path=None):
             "requests_made": row["requests_made"], "created_at": row["created_at"],
             "started_at": row["started_at"], "finished_at": row["finished_at"],
             "error": row["error"], "results": results, "findings": findings,
-            "reports": reports,
+            "reports": reports, "risk": scan_risk(findings),
         }
 
 
@@ -218,3 +284,30 @@ def add_report(scan_id, file_name, path=None):
         conn.execute(
             "INSERT INTO reports (scan_id, file_name, created_at) VALUES (?, ?, ?)",
             (scan_id, name, _now()))
+
+
+def set_finding_status(scan_id, code, status, note="", path=None):
+    """Triage one finding: confirm it, mark it a false positive, or mark it fixed.
+
+    A false positive is also remembered (by fingerprint) so the same problem on
+    the same target stays marked in later scans. Setting any other status
+    forgets that decision. Returns the new status and note."""
+    status = str(status or "").strip().lower()
+    if status not in ALLOWED_STATUS:
+        raise ValueError("status must be one of: " + ", ".join(ALLOWED_STATUS))
+    note = _clean(note, 300).strip()
+    if status == "false positive" and not note:
+        raise ValueError("a false positive needs a short reason")
+    with connect(path) as conn:
+        row = conn.execute("SELECT id, fingerprint FROM findings WHERE scan_id = ? AND code = ?",
+                           (scan_id, code)).fetchone()
+        if row is None:
+            raise KeyError("finding not found")
+        conn.execute("UPDATE findings SET status = ?, triage_note = ?, updated_at = ? WHERE id = ?",
+                     (status, note, _now(), row["id"]))
+        if status == "false positive":
+            conn.execute("INSERT OR REPLACE INTO suppressions (fingerprint, reason, created_at) "
+                         "VALUES (?, ?, ?)", (row["fingerprint"], note, _now()))
+        else:
+            conn.execute("DELETE FROM suppressions WHERE fingerprint = ?", (row["fingerprint"],))
+    return {"code": code, "status": status, "note": note}

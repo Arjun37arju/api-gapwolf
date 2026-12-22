@@ -77,7 +77,7 @@ def _user_accounts(auth):
     """Accounts sent by the dashboard. Held in memory for this scan only."""
     accounts = {}
     try:
-        for name in ("user_a", "user_b"):
+        for name in ("user_a", "user_b", "admin"):
             spec = (auth or {}).get(name)
             if isinstance(spec, dict) and spec.get("type"):
                 accounts[name] = _provider_from(spec)
@@ -118,7 +118,7 @@ async def start_scan(req: ScanRequest):
         raise HTTPException(status_code=400, detail=str(e))
 
     if req.endpoints:
-        target["endpoints"] = req.endpoints[:50]
+        target["endpoints"] = req.endpoints[:500]
 
     accounts = (
         _lab_accounts(target) if req.lab_accounts else _user_accounts(req.auth)

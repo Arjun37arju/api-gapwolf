@@ -1,0 +1,55 @@
+[
+ {
+  "id": "V1",
+  "name": "Mass assignment on register",
+  "checks": [
+   "mass_assignment"
+  ],
+  "endpoint": "/users/v1/register"
+ },
+ {
+  "id": "V2",
+  "name": "SQL injection on username path",
+  "checks": [
+   "input_sqli"
+  ],
+  "endpoint": "/users/v1/"
+ },
+ {
+  "id": "V3",
+  "name": "Other user's book secret readable (BOLA)",
+  "checks": [
+   "B1",
+   "B2"
+  ],
+  "endpoint": "/books/v1/"
+ },
+ {
+  "id": "V4",
+  "name": "Change another user's password",
+  "checks": [
+   "B3",
+   "B4",
+   "B5"
+  ],
+  "endpoint": "/password"
+ },
+ {
+  "id": "V5",
+  "name": "Debug endpoint exposes user data",
+  "checks": [
+   "config_sensitive",
+   "config_debug",
+   "inventory_common_paths"
+  ],
+  "endpoint": "/users/v1/_debug"
+ },
+ {
+  "id": "V6",
+  "name": "No rate limit",
+  "checks": [
+   "rate_present"
+  ],
+  "endpoint": "/users/v1/"
+ }
+]
