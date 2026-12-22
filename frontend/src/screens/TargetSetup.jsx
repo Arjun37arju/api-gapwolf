@@ -6,6 +6,7 @@ import {
   rememberScan,
   getSelectedChecks,
   buildAuthPayload,
+  importApiFile,
 } from "../api/client";
 
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
@@ -27,6 +28,14 @@ function parseEndpoints(text) {
   return out;
 }
 
+// Show an imported endpoint as one editable line: METHOD /path param1 param2
+function endpointLine(e) {
+  if (typeof e === "string") return e;
+  const parts = [e.method || "GET", e.path];
+  if (Array.isArray(e.params)) parts.push(...e.params);
+  return parts.join(" ");
+}
+
 export default function TargetSetup() {
   const navigate = useNavigate();
   const [url, setUrl] = useState("");
@@ -36,6 +45,8 @@ export default function TargetSetup() {
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [imported, setImported] = useState(null); // {endpoints, text, label}
+  const [importMsg, setImportMsg] = useState("");
 
   const chosen = getSelectedChecks();
   const hasAuth = !!buildAuthPayload();
@@ -50,12 +61,40 @@ export default function TargetSetup() {
     }
   }
 
+  async function handleFile(e) {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = ""; // allow choosing the same file again
+    if (!file) return;
+    setError("");
+    setImportMsg("");
+    try {
+      const data = await importApiFile(file);
+      const endpoints = data.endpoints || [];
+      const text = endpoints.map(endpointLine).join("\n");
+      setImported({ endpoints, text });
+      setEndpointsText(text);
+      const name = data.title ? data.title + " - " : "";
+      setImportMsg(
+        "Imported " + data.endpoint_count + " endpoints from " + name + file.name +
+          ". No requests were sent. You can edit the list below."
+      );
+    } catch (err) {
+      setImported(null);
+      setError(err.message);
+    }
+  }
+
   async function handleStart(e) {
     e.preventDefault();
     setError("");
     setBusy(true);
     try {
-      const endpoints = parseEndpoints(endpointsText);
+      // Keep the full imported entries (example bodies, parameters) unless the
+      // person edited the list; then use what they typed.
+      const endpoints =
+        imported && endpointsText === imported.text
+          ? imported.endpoints
+          : parseEndpoints(endpointsText);
       const payload = {
         url,
         permission_confirmed: permission,
@@ -92,6 +131,30 @@ export default function TargetSetup() {
             style={{ width: "100%" }}
           />
         </label>
+
+        <p>
+          <label>
+            Import an API description (optional): OpenAPI (.json, .yaml, .yml), Postman
+            collection or HAR file
+            <br />
+            <input
+              type="file"
+              accept=".json,.yaml,.yml,.har,application/json"
+              onChange={handleFile}
+            />
+          </label>
+          <br />
+          <small>
+            The file is only read to list endpoints. Headers, cookies and logins inside
+            it are ignored. Maximum 2 MB.
+          </small>
+          {importMsg && (
+            <>
+              <br />
+              <small style={{ color: "#4ade80" }}>{importMsg}</small>
+            </>
+          )}
+        </p>
 
         <p>
           <label>

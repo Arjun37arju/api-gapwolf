@@ -27,6 +27,22 @@ export function validateTarget(url, permissionConfirmed = true) {
   });
 }
 
+// Upload an OpenAPI (json/yaml), Postman or HAR file. The server only reads it;
+// no requests are sent to any target.
+export async function importApiFile(file) {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await fetch(BASE_URL + "/targets/import", { method: "POST", body: form });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    const detail = data && data.detail;
+    throw new Error(
+      typeof detail === "string" ? detail : "Import failed (" + res.status + ")"
+    );
+  }
+  return data;
+}
+
 export const listChecks = () => request("/checks");
 
 export const startScan = (payload) =>
