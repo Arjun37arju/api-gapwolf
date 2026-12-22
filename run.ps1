@@ -1,5 +1,5 @@
-﻿# Starts API-Gapwolf and the VAmPI practice lab, then opens the dashboard.
-# Lab use only. Run from anywhere:  .\demo.ps1
+﻿# Starts API-Gapwolf together with the VAmPI practice lab, then opens the dashboard.
+# Lab use only. Run from anywhere:  .\run.ps1
 Set-Location $PSScriptRoot
 
 docker info *> $null
@@ -8,21 +8,17 @@ if ($LASTEXITCODE -ne 0) {
     exit 1
 }
 
-Write-Host "Starting API-Gapwolf (the first run takes a few minutes)..."
+Write-Host "Starting API-Gapwolf and the VAmPI lab (the first run takes a few minutes)..."
 docker compose up -d --build
 if ($LASTEXITCODE -ne 0) { Write-Host "docker compose failed."; exit 1 }
 
-Write-Host "Starting the VAmPI lab on 127.0.0.1:5000..."
-docker rm -f vampi *> $null
-docker run -d --name vampi -p 127.0.0.1:5000:5000 erev0s/vampi | Out-Null
-
-Write-Host "Waiting for the lab..."
+Write-Host "Preparing the lab data..."
 $lab = $false
 for ($i = 0; $i -lt 30; $i++) {
     try { Invoke-RestMethod http://127.0.0.1:5000/createdb | Out-Null; $lab = $true; break }
     catch { Start-Sleep -Seconds 2 }
 }
-if (-not $lab) { Write-Host "The lab did not start. Check: docker logs vampi"; exit 1 }
+if (-not $lab) { Write-Host "The lab did not start. Check: docker compose logs vampi"; exit 1 }
 
 Write-Host "Waiting for the dashboard..."
 $ui = $false
