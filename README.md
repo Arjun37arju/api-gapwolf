@@ -70,6 +70,8 @@ mean an API is secure.
 
 ## Quick start
 
+Easiest, with only Docker Desktop installed: `.\run.ps1` (see the Docker section). Without Docker:
+
 Windows PowerShell:
 
 ```powershell
@@ -81,13 +83,22 @@ Add `-Lab` (Windows) or `--lab` (Linux, macOS) to also start the practice lab.
 
 ## Docker (includes the VAmPI lab)
 
+Windows PowerShell, with Docker Desktop running:
+
+```powershell
+.\run.ps1
+```
+
+This starts the dashboard and the VAmPI practice lab, then opens http://localhost:5173.
+Stop everything with `.\stop.ps1`. All ports are bound to 127.0.0.1. Docker support was
+tested on Windows with Docker Desktop.
+
+To start it by hand instead:
+
 ```powershell
 docker compose up --build
 Invoke-RestMethod http://127.0.0.1:5000/createdb   # in a second window
 ```
-
-Open http://localhost:5173 and stop with `docker compose down`. All ports are bound to
-127.0.0.1. Docker support was tested on Windows with Docker Desktop.
 
 ## Manual setup and tests
 
@@ -191,7 +202,7 @@ docs/                   test records and the lab answer key
 
 ## License and credits
 
-Add a license file before publishing (MIT is a common choice). Practice labs used: VAmPI by
+Released under the MIT License (see `LICENSE`). Practice labs used: VAmPI by
 erev0s and the built-in lab. Standards referenced: OWASP API Security Top 10 (2023),
 OWASP Top 10 for LLM Applications, CWE and MITRE ATT&CK.
 
@@ -202,14 +213,3 @@ OWASP Top 10 for LLM Applications, CWE and MITRE ATT&CK.
 ![Findings](docs/findings.png)
 
 A sample PDF report from the built-in lab is in [docs/sample-report.pdf](docs/sample-report.pdf).
-
-## Quick start (Windows)
-
-Install Docker Desktop and Git, then run:
-
-    git clone https://github.com/Arjun37arju/api-gapwolf.git
-    cd api-gapwolf
-    .\run.ps1
-
-The dashboard opens at http://localhost:5173 with a local practice lab (VAmPI) ready to scan. Stop everything with `.\stop.ps1`.
-
